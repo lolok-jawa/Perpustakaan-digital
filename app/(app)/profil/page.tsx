@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import ProfilClient from "@/components/ProfilClient";
 import { requireUser } from "@/lib/auth";
-import { listFines } from "@/lib/db";
+import { fineNeedsReturnedBook, listFines } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -13,11 +13,25 @@ export default async function ProfilPage() {
   const user = await requireUser();
   const fines = listFines(user.id);
   const unpaid = fines.filter((fine) => fine.status === "unpaid");
-  const totalDenda = unpaid.reduce((sum, fine) => sum + fine.amount, 0);
+  const pending = fines.filter((fine) => fine.status === "pending");
+  const blocked = unpaid.filter((fine) =>
+    fineNeedsReturnedBook(fine.loanId, fine.loanStatus),
+  );
+  const outstanding = [...unpaid, ...pending];
+  const totalDenda = outstanding.reduce((sum, fine) => sum + fine.amount, 0);
+  const pendingTotal = pending.reduce((sum, fine) => sum + fine.amount, 0);
+  const payableTotal =
+    blocked.length > 0
+      ? 0
+      : unpaid.reduce((sum, fine) => sum + fine.amount, 0);
+  const blockedReason =
+    blocked.length > 0
+      ? "Buku belum dikembalikan. Kembalikan buku terlebih dahulu sebelum melunasi denda."
+      : null;
   const dendaDesc =
-    unpaid.length > 0
-      ? unpaid[0].description +
-        (unpaid.length > 1 ? ` (+${unpaid.length - 1} denda lain)` : "")
+    outstanding.length > 0
+      ? outstanding[0].description +
+        (outstanding.length > 1 ? ` (+${outstanding.length - 1} denda lain)` : "")
       : "";
 
   return (
@@ -27,6 +41,9 @@ export default async function ProfilPage() {
       prodi={user.prodi}
       campus={user.campus}
       totalDenda={totalDenda}
+      payableTotal={payableTotal}
+      pendingTotal={pendingTotal}
+      blockedReason={blockedReason}
       dendaDesc={dendaDesc}
     />
   );

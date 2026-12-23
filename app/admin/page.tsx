@@ -621,6 +621,12 @@ export default async function AdminPage({
                     <ul className="mt-3 space-y-2.5">
                       {fines.map((fine) => {
                         const unpaid = fine.status === "unpaid";
+                        const pending = fine.status === "pending";
+                        const paid = fine.status === "paid";
+                        const locked =
+                          !paid &&
+                          (fine.loanStatus === "menunggu" ||
+                            fine.loanStatus === "dipinjam");
                         return (
                           <li
                             key={fine.id}
@@ -632,12 +638,18 @@ export default async function AdminPage({
                                   <span
                                     className={cn(
                                       "rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em]",
-                                      unpaid
-                                        ? "bg-maroon-soft text-maroon"
-                                        : "bg-green-bg text-green-fg",
+                                      pending
+                                        ? "bg-amber-bg text-amber-fg"
+                                        : unpaid
+                                          ? "bg-maroon-soft text-maroon"
+                                          : "bg-green-bg text-green-fg",
                                     )}
                                   >
-                                    {unpaid ? "Belum lunas" : "Lunas"}
+                                    {pending
+                                      ? "Menunggu verifikasi"
+                                      : unpaid
+                                        ? "Belum lunas"
+                                        : "Lunas"}
                                   </span>
                                   <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-ink/70">
                                     {fineTypeLabel(fine.type)}
@@ -653,16 +665,25 @@ export default async function AdminPage({
                                 </p>
                                 <p className="text-[11px] text-muted">
                                   Dibuat {formatDateShort(fine.createdAt)}
-                                  {fine.paidAt
+                                  {pending && fine.submittedAt
+                                    ? ` · Diajukan ${formatDateShort(fine.submittedAt)}`
+                                    : ""}
+                                  {paid && fine.paidAt
                                     ? ` · Dibayar ${formatDateShort(fine.paidAt)}`
                                     : ""}{" "}
                                   · {formatRupiah(fine.amount)}
                                 </p>
+                                {locked && (
+                                  <p className="mt-1 text-[11px] font-medium text-maroon">
+                                    Buku belum dikembalikan — pelunasan denda
+                                    terkunci sampai buku dikembalikan.
+                                  </p>
+                                )}
                               </div>
                             </div>
 
                             <div className="mt-2.5 flex flex-wrap items-end gap-2">
-                              {unpaid && (
+                              {!paid && (
                                 <form
                                   action={adminUpdateFineAction}
                                   className="flex items-end gap-1.5"
@@ -700,6 +721,30 @@ export default async function AdminPage({
                                 </form>
                               )}
 
+                              {pending && (
+                                <form action={adminSetFineStatusAction}>
+                                  <input type="hidden" name="fineId" value={fine.id} />
+                                  <input
+                                    type="hidden"
+                                    name="returnUserId"
+                                    value={selected.id}
+                                  />
+                                  <input type="hidden" name="paid" value="1" />
+                                  <button
+                                    type="submit"
+                                    disabled={locked}
+                                    title={
+                                      locked
+                                        ? "Buku belum dikembalikan"
+                                        : undefined
+                                    }
+                                    className="h-9 rounded-lg bg-maroon px-3 text-xs font-semibold text-white transition-colors hover:bg-maroon-dark disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    Verifikasi lunas
+                                  </button>
+                                </form>
+                              )}
+
                               <form action={adminSetFineStatusAction}>
                                 <input type="hidden" name="fineId" value={fine.id} />
                                 <input
@@ -710,18 +755,25 @@ export default async function AdminPage({
                                 <input
                                   type="hidden"
                                   name="paid"
-                                  value={unpaid ? "1" : "0"}
+                                  value={pending ? "0" : unpaid ? "1" : "0"}
                                 />
                                 <button
                                   type="submit"
-                                  className={cn(
-                                    "h-9 rounded-lg px-3 text-xs font-semibold transition-colors",
-                                    unpaid
-                                      ? "bg-maroon text-white hover:bg-maroon-dark"
-                                      : "border border-maroon/25 bg-white text-maroon hover:bg-maroon-soft",
-                                  )}
+                                  disabled={unpaid && locked}
+                                  title={
+                                    unpaid && locked
+                                      ? "Buku belum dikembalikan"
+                                      : undefined
+                                  }
+                                  className="h-9 rounded-lg border border-maroon/25 bg-white px-3 text-xs font-semibold text-maroon transition-colors hover:bg-maroon-soft disabled:cursor-not-allowed disabled:opacity-45"
                                 >
-                                  {unpaid ? "Tandai lunas" : "Tandai belum lunas"}
+                                  {pending
+                                    ? "Tolak pembayaran"
+                                    : unpaid
+                                      ? locked
+                                        ? "Tandai lunas (terkunci)"
+                                        : "Tandai lunas"
+                                      : "Tandai belum lunas"}
                                 </button>
                               </form>
 

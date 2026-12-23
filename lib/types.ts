@@ -13,6 +13,8 @@ export type LoanStatus =
 
 export type FineType = "terlambat" | "rusak" | "hilang";
 
+export type FineStatus = "unpaid" | "pending" | "paid";
+
 export interface User {
   id: number;
   username: string;
@@ -74,11 +76,13 @@ export interface Fine {
   type: FineType;
   amount: number;
   description: string;
-  status: "unpaid" | "paid";
+  status: FineStatus;
   createdAt: string;
+  submittedAt: string | null;
   paidAt: string | null;
   method: string | null;
   bookTitle?: string;
+  loanStatus?: LoanStatus | null;
 }
 
 export interface ActionState {

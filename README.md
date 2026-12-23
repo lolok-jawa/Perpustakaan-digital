@@ -44,8 +44,8 @@ Login memakai cookie session HttpOnly bertanda tangan HMAC; password di-hash scr
 | Pinjam (sheet) | Detail pinjam: stok, lantai · rak, "Pinjam hari ini · 22 Des 2026", "Ambil buku sebelum pukul 17.00", batas kembali 5 hari, denda telat Rp1.000/hari, tombol konfirmasi Pinjam |
 | `/pesan` | Kartu pesan: Menunggu diambil (+ Batalkan pinjam + popup konfirmasi), Batal otomatis, Dibatalkan, Peminjaman berhasil, Terlambat + denda (+ tombol Buku rusak / Buku hilang + popup konfirmasi), Pengingat, Dikembalikan |
 | `/profil` | Logo avatar, data mahasiswa (Nama, NIM, Prodi, Kampus), Total Denda + Bayar Denda, aturan denda, tombol Keluar |
-| Bayar denda | Sheet Pilih pembayaran → Bayar online (QRIS + "Saya sudah bayar") / Bayar offline (petugas + "Sudah dibayar") |
-| `/admin` | Khusus admin: pilih pengguna (daftar user + tambah user baru), per pengguna: buat pinjaman, atur lama pinjam/tempo, konfirmasi ambil, tandai kembali, tandai rusak/hilang, kelola denda (tambah/ubah nominal/lunas/belum lunas/hapus), plus kelola koleksi |
+| Bayar denda | Sheet Pilih pembayaran → Bayar online (QRIS + "Saya sudah bayar") / Bayar offline (petugas + "Sudah dibayar"). Hanya bisa diajukan setelah buku terkait dikembalikan/ditutup. Pengajuan masuk status `pending` (Menunggu verifikasi); denda baru `paid` setelah diverifikasi petugas/admin. |
+| `/admin` | Khusus admin: pilih pengguna (daftar user + tambah user baru), per pengguna: buat pinjaman, atur lama pinjam/tempo, konfirmasi ambil, tandai kembali, tandai rusak/hilang, kelola denda (tambah/ubah nominal/verifikasi lunas/tolak pembayaran/belum lunas/hapus), plus kelola koleksi |
 
 Redirect: `/peminjaman` → `/pesan`, `/katalog` → `/pencarian`.
 
@@ -59,6 +59,20 @@ Redirect: `/peminjaman` → `/pesan`, `/katalog` → `/pencarian`.
 - `dibatalkan` — dibatalkan manual oleh mahasiswa saat masih `menunggu`.
 - `dikembalikan`, `rusak`, `hilang` — ditutup lewat admin atau laporan mahasiswa
   (rusak Rp25.000, hilang Rp100.000, ditambahkan ke Total Denda).
+
+### Denda & verifikasi
+
+- Status denda: `unpaid` (belum lunas), `pending` (menunggu verifikasi),
+  `paid` (lunas).
+- Pelunasan hanya bisa diajukan jika buku terkait sudah dikembalikan/ditutup
+  (`dikembalikan`/`rusak`/`hilang`), atau denda manual tanpa pinjaman. Selama
+  buku masih `menunggu`/`dipinjam`, tombol Bayar Denda terkunci dan server
+  menolak pengajuan.
+- Pembayaran online/offline dari mahasiswa mengubah denda menjadi `pending`
+  (mencatat `submitted_at` dan `method`), belum `paid`.
+- Admin memverifikasi (`Verifikasi lunas` → `paid`) atau menolak (`Tolak
+  pembayaran` → kembali `unpaid`). Verifikasi lunas juga terkunci jika buku
+  belum dikembalikan.
 
 ## API JSON
 

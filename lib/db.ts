@@ -19,6 +19,7 @@ import type {
   Book,
   BookType,
   Fine,
+  FineStatus,
   FineType,
   Loan,
   LoanStatus,
@@ -29,7 +30,7 @@ const DB_PATH =
   process.env.LIBRARY_DB_PATH ??
   path.join(process.cwd(), "data", "perpustakaan.db");
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -82,9 +83,10 @@ CREATE TABLE IF NOT EXISTS fines (
   type TEXT NOT NULL CHECK (type IN ('terlambat','rusak','hilang')),
   amount INTEGER NOT NULL DEFAULT 0,
   description TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid','paid')),
+  status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid','pending','paid')),
   manual INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
+  submitted_at TEXT,
   paid_at TEXT,
   method TEXT
 );
@@ -117,7 +119,7 @@ const LOAN_SELECT = `
 `;
 
 const FINE_SELECT = `
-  SELECT f.*, b.title AS book_title
+  SELECT f.*, b.title AS book_title, l.status AS loan_status
   FROM fines f
   LEFT JOIN loans l ON l.id = f.loan_id
   LEFT JOIN books b ON b.id = l.book_id
@@ -189,11 +191,13 @@ interface FineRow {
   type: FineType;
   amount: number;
   description: string;
-  status: "unpaid" | "paid";
+  status: FineStatus;
   created_at: string;
+  submitted_at: string | null;
   paid_at: string | null;
   method: string | null;
   book_title: string | null;
+  loan_status: LoanStatus | null;
 }
 
 function mapUser(row: UserRow): User {
@@ -266,9 +270,11 @@ function mapFine(row: FineRow): Fine {
     description: row.description,
     status: row.status,
     createdAt: row.created_at,
+    submittedAt: row.submitted_at,
     paidAt: row.paid_at,
     method: row.method,
     bookTitle: row.book_title ?? undefined,
+    loanStatus: row.loan_status,
   };
 }
 
@@ -334,6 +340,41 @@ function seed(db: Database.Database): void {
   run();
 }
 
+function migrateFinesV4(db: Database.Database): void {
+  const cols = db.prepare("PRAGMA table_info(fines)").all() as Array<{ name: string }>;
+  if (cols.some((c) => c.name === "submitted_at")) return;
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE fines_v4 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          loan_id INTEGER REFERENCES loans(id) ON DELETE SET NULL,
+          type TEXT NOT NULL CHECK (type IN ('terlambat','rusak','hilang')),
+          amount INTEGER NOT NULL DEFAULT 0,
+          description TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid','pending','paid')),
+          manual INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          submitted_at TEXT,
+          paid_at TEXT,
+          method TEXT
+        );
+        INSERT INTO fines_v4
+          (id, user_id, loan_id, type, amount, description, status, manual, created_at, submitted_at, paid_at, method)
+        SELECT id, user_id, loan_id, type, amount, description, status, manual, created_at, NULL, paid_at, method
+        FROM fines;
+        DROP TABLE fines;
+        ALTER TABLE fines_v4 RENAME TO fines;
+        CREATE INDEX IF NOT EXISTS idx_fines_user ON fines(user_id);
+      `);
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
+}
+
 function createDb(): Database.Database {
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   const db = new Database(DB_PATH);
@@ -356,6 +397,9 @@ function createDb(): Database.Database {
       if (!cols.some((c) => c.name === "manual")) {
         db.exec("ALTER TABLE fines ADD COLUMN manual INTEGER NOT NULL DEFAULT 0");
       }
+    }
+    if (version < 4) {
+      migrateFinesV4(db);
     }
   }
   db.pragma(`user_version = ${SCHEMA_VERSION}`);
@@ -491,7 +535,7 @@ function materializeOverdueFine(
   const existing = db
     .prepare("SELECT id, status, manual FROM fines WHERE loan_id = ? AND type = 'terlambat'")
     .get(loanId) as
-    | { id: number; status: "unpaid" | "paid"; manual: number }
+    | { id: number; status: FineStatus; manual: number }
     | undefined;
 
   if (!existing) {
@@ -693,10 +737,19 @@ export function listFines(userId: number): Fine[] {
   const rows = getDb()
     .prepare(
       `${FINE_SELECT} WHERE f.user_id = ?
-       ORDER BY CASE WHEN f.status = 'unpaid' THEN 0 ELSE 1 END, f.created_at DESC`,
+       ORDER BY CASE f.status WHEN 'unpaid' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                f.created_at DESC, f.id DESC`,
     )
     .all(userId) as FineRow[];
   return rows.map(mapFine);
+}
+
+export function fineNeedsReturnedBook(
+  loanId: number | null | undefined,
+  loanStatus: LoanStatus | null | undefined,
+): boolean {
+  if (!loanId) return false;
+  return loanStatus === "menunggu" || loanStatus === "dipinjam";
 }
 
 export function payFines(
@@ -706,22 +759,55 @@ export function payFines(
   const db = getDb();
   syncFines(userId);
   const rows = db
-    .prepare("SELECT id, amount FROM fines WHERE user_id = ? AND status = 'unpaid'")
-    .all(userId) as Array<{ id: number; amount: number }>;
+    .prepare(
+      `SELECT f.id, f.amount, f.loan_id, l.status AS loan_status
+       FROM fines f
+       LEFT JOIN loans l ON l.id = f.loan_id
+       WHERE f.user_id = ? AND f.status = 'unpaid'`,
+    )
+    .all(userId) as Array<{
+    id: number;
+    amount: number;
+    loan_id: number | null;
+    loan_status: LoanStatus | null;
+  }>;
   if (rows.length === 0) {
+    const pending = db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM fines WHERE user_id = ? AND status = 'pending'",
+      )
+      .get(userId) as { n: number };
+    if (pending.n > 0) {
+      return {
+        ok: false,
+        message: "Pembayaran denda sedang menunggu verifikasi petugas.",
+        amount: 0,
+      };
+    }
     return { ok: false, message: "Tidak ada denda yang perlu dibayar.", amount: 0 };
+  }
+  if (rows.some((row) => fineNeedsReturnedBook(row.loan_id, row.loan_status))) {
+    return {
+      ok: false,
+      message:
+        "Buku belum dikembalikan. Kembalikan buku terlebih dahulu sebelum melunasi denda.",
+      amount: 0,
+    };
   }
   const total = rows.reduce((sum, row) => sum + row.amount, 0);
   const nowIso = new Date().toISOString();
   const run = db.transaction(() => {
     db.prepare(
-      "UPDATE fines SET status = 'paid', paid_at = ?, method = ? WHERE user_id = ? AND status = 'unpaid'",
+      `UPDATE fines
+       SET status = 'pending', submitted_at = ?, paid_at = NULL, method = ?
+       WHERE user_id = ? AND status = 'unpaid'`,
     ).run(nowIso, method, userId);
   });
   run();
+  const label = method === "qris" ? "QRIS" : "di petugas";
   return {
     ok: true,
-    message: `Pembayaran ${method === "qris" ? "QRIS" : "di petugas"} sebesar Rp ${new Intl.NumberFormat("id-ID").format(total)} berhasil. Denda lunas.`,
+    message: `Pembayaran ${label} sebesar Rp ${new Intl.NumberFormat("id-ID").format(total)} diajukan. Menunggu verifikasi petugas.`,
     amount: total,
   };
 }
@@ -895,7 +981,7 @@ export function listUsersForAdmin(): AdminUser[] {
         (SELECT COUNT(*) FROM loans l WHERE l.user_id = u.id AND l.status = 'dipinjam') AS active_loans,
         (SELECT COUNT(*) FROM loans l WHERE l.user_id = u.id AND l.status = 'menunggu') AS waiting_loans,
         (SELECT COUNT(*) FROM loans l WHERE l.user_id = u.id AND l.status = 'dipinjam' AND l.due_at < ?) AS overdue_loans,
-        (SELECT COALESCE(SUM(f.amount), 0) FROM fines f WHERE f.user_id = u.id AND f.status = 'unpaid') AS unpaid_fines
+        (SELECT COALESCE(SUM(f.amount), 0) FROM fines f WHERE f.user_id = u.id AND f.status IN ('unpaid','pending')) AS unpaid_fines
        FROM users u
        WHERE u.role = 'mahasiswa'
        ORDER BY u.name COLLATE NOCASE ASC, u.id ASC`,
@@ -1067,7 +1153,8 @@ export function listFinesForAdmin(userId: number): Fine[] {
   const rows = db
     .prepare(
       `${FINE_SELECT} WHERE f.user_id = ?
-       ORDER BY CASE WHEN f.status = 'unpaid' THEN 0 ELSE 1 END, f.created_at DESC, f.id DESC`,
+       ORDER BY CASE f.status WHEN 'unpaid' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                f.created_at DESC, f.id DESC`,
     )
     .all(userId) as FineRow[];
   return rows.map(mapFine);
@@ -1300,7 +1387,7 @@ export function adminUpdateFine(
   const db = getDb();
   const row = db
     .prepare("SELECT id, status FROM fines WHERE id = ?")
-    .get(fineId) as { id: number; status: "unpaid" | "paid" } | undefined;
+    .get(fineId) as { id: number; status: FineStatus } | undefined;
   if (!row) return { ok: false, message: "Denda tidak ditemukan." };
   if (row.status === "paid") {
     return { ok: false, message: "Denda yang sudah lunas tidak bisa diubah." };
@@ -1328,22 +1415,64 @@ export function adminSetFineStatus(
 ): { ok: boolean; message: string } {
   const db = getDb();
   const row = db
-    .prepare("SELECT id, amount, status FROM fines WHERE id = ?")
-    .get(fineId) as { id: number; amount: number; status: "unpaid" | "paid" } | undefined;
+    .prepare(
+      `SELECT f.id, f.amount, f.status, f.method, f.loan_id, l.status AS loan_status
+       FROM fines f
+       LEFT JOIN loans l ON l.id = f.loan_id
+       WHERE f.id = ?`,
+    )
+    .get(fineId) as
+    | {
+        id: number;
+        amount: number;
+        status: FineStatus;
+        method: string | null;
+        loan_id: number | null;
+        loan_status: LoanStatus | null;
+      }
+    | undefined;
   if (!row) return { ok: false, message: "Denda tidak ditemukan." };
   if (paid) {
+    if (row.status === "paid") {
+      return { ok: true, message: "Denda sudah berstatus lunas." };
+    }
+    if (fineNeedsReturnedBook(row.loan_id, row.loan_status)) {
+      return {
+        ok: false,
+        message:
+          "Buku belum dikembalikan. Denda hanya bisa diverifikasi lunas setelah buku dikembalikan.",
+      };
+    }
+    const method =
+      row.status === "pending" ? (row.method ?? "petugas") : "admin";
+    const nowIso = new Date().toISOString();
     db.prepare(
-      "UPDATE fines SET status = 'paid', paid_at = ?, method = 'admin' WHERE id = ?",
-    ).run(new Date().toISOString(), fineId);
+      `UPDATE fines
+       SET status = 'paid', paid_at = ?, method = ?,
+           submitted_at = COALESCE(submitted_at, ?)
+       WHERE id = ?`,
+    ).run(nowIso, method, nowIso, fineId);
     return {
       ok: true,
-      message: `Denda Rp ${new Intl.NumberFormat("id-ID").format(row.amount)} ditandai lunas.`,
+      message:
+        row.status === "pending"
+          ? `Pembayaran denda Rp ${new Intl.NumberFormat("id-ID").format(row.amount)} diverifikasi lunas.`
+          : `Denda Rp ${new Intl.NumberFormat("id-ID").format(row.amount)} ditandai lunas.`,
     };
   }
+  if (row.status === "unpaid") {
+    return { ok: true, message: "Status denda sudah belum lunas." };
+  }
   db.prepare(
-    "UPDATE fines SET status = 'unpaid', paid_at = NULL, method = NULL WHERE id = ?",
+    "UPDATE fines SET status = 'unpaid', submitted_at = NULL, paid_at = NULL, method = NULL WHERE id = ?",
   ).run(fineId);
-  return { ok: true, message: "Status denda dikembalikan menjadi belum lunas." };
+  return {
+    ok: true,
+    message:
+      row.status === "pending"
+        ? "Verifikasi pembayaran ditolak. Denda kembali berstatus belum lunas."
+        : "Status denda dikembalikan menjadi belum lunas.",
+  };
 }
 
 export function adminDeleteFine(fineId: number): { ok: boolean; message: string } {
@@ -1394,7 +1523,7 @@ export function getAdminStats(): AdminStats {
     )
     .get(nowIso) as { n: number };
   const fines = db
-    .prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM fines WHERE status = 'unpaid'")
+    .prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM fines WHERE status IN ('unpaid','pending')")
     .get() as { total: number };
   return {
     titles: books.titles,

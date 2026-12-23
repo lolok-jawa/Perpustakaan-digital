@@ -54,6 +54,9 @@ export default function ProfilClient({
   prodi,
   campus,
   totalDenda,
+  payableTotal,
+  pendingTotal,
+  blockedReason,
   dendaDesc,
 }: {
   name: string;
@@ -61,11 +64,15 @@ export default function ProfilClient({
   prodi: string;
   campus: string;
   totalDenda: number;
+  payableTotal: number;
+  pendingTotal: number;
+  blockedReason: string | null;
   dendaDesc: string;
 }) {
   const [state, formAction, pending] = useActionState(payFinesAction, INITIAL);
   const [mode, setMode] = useState<Mode>(null);
   const hasFine = totalDenda > 0;
+  const canPay = payableTotal > 0 && !blockedReason;
 
   useEffect(() => {
     if (state.ok) setMode(null);
@@ -156,7 +163,18 @@ export default function ProfilClient({
           {hasFine && dendaDesc && (
             <p className="mt-1 text-[13px] leading-relaxed text-muted">{dendaDesc}</p>
           )}
-          {hasFine && (
+          {pendingTotal > 0 && (
+            <p className="mt-2.5 rounded-xl bg-amber-bg px-3.5 py-2.5 text-[12px] font-medium leading-relaxed text-amber-fg">
+              {formatRupiah(pendingTotal)} pembayaran denda sedang menunggu
+              verifikasi petugas.
+            </p>
+          )}
+          {blockedReason && (
+            <p className="mt-2.5 rounded-xl bg-maroon-soft px-3.5 py-2.5 text-[12px] font-medium leading-relaxed text-maroon-dark">
+              {blockedReason}
+            </p>
+          )}
+          {canPay && (
             <button
               type="button"
               onClick={() => setMode("method")}
@@ -289,14 +307,23 @@ export default function ProfilClient({
             </div>
 
             <p className="mt-3 text-center text-[19px] font-bold text-maroon">
-              Total {formatRupiah(totalDenda)}
+              Total {formatRupiah(payableTotal)}
             </p>
             <div className="mx-auto mt-4 h-[230px] w-[230px] border border-[#9c948c] bg-white p-3">
-              <QrCodeMock value={`PERPUS-UIN-SUKA-${nim}-${totalDenda}`} />
+              <QrCodeMock value={`PERPUS-UIN-SUKA-${nim}-${payableTotal}`} />
             </div>
             <p className="mt-3 text-center text-[12px] text-muted">
               Scan QRIS di atas, lalu tekan tombol setelah pembayaran selesai.
             </p>
+
+            {state.message && !state.ok && (
+              <p
+                role="alert"
+                className="mt-3 rounded-xl bg-maroon-soft px-4 py-2.5 text-[13px] font-medium text-maroon-dark"
+              >
+                {state.message}
+              </p>
+            )}
 
             <form action={formAction} className="mt-7">
               <input type="hidden" name="method" value="qris" />
@@ -345,12 +372,21 @@ export default function ProfilClient({
             </div>
 
             <p className="mt-3 text-center text-[19px] font-bold text-maroon">
-              Total {formatRupiah(totalDenda)}
+              Total {formatRupiah(payableTotal)}
             </p>
             <p className="mx-auto mt-3 max-w-[320px] text-center text-[14px] leading-relaxed text-muted">
               Datang ke meja petugas perpustakaan dan sebutkan nama serta NIM Anda.
-              Status denda lunas setelah dikonfirmasi petugas.
+              Status denda lunas setelah petugas memverifikasi pembayaran.
             </p>
+
+            {state.message && !state.ok && (
+              <p
+                role="alert"
+                className="mt-3 rounded-xl bg-maroon-soft px-4 py-2.5 text-[13px] font-medium text-maroon-dark"
+              >
+                {state.message}
+              </p>
+            )}
 
             <form action={formAction} className="mt-8">
               <input type="hidden" name="method" value="offline" />
