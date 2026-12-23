@@ -7,6 +7,7 @@ export const FINE_DAMAGED_MIN = 25000;
 export const FINE_DAMAGED = 25000;
 export const LOAN_DAYS = 5;
 export const MIN_LIBRARY_STOCK = 1;
+export const MAX_ACTIVE_LOANS = 3;
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");

@@ -108,6 +108,8 @@ perpustakaan digital/        aset sumber dari desain (screenshot + sampul)
 
 Stok tersedia = `stock - COUNT(loans dengan status menunggu/dipinjam)`. Minimal 1 eksemplar selalu disisakan untuk perpustakaan: koleksi hanya bisa dipinjam jika stok tersedia `> 1`. Pengembalian buku otomatis menambah ketersediaan; admin bisa menekan `+ Stok` di daftar koleksi atau mengubah stok lewat edit koleksi (minimal = pinjaman aktif + 1).
 
+Batas pinjaman aktif per pengguna: maksimal **3 buku** (status `menunggu` + `dipinjam` dihitung). Pinjaman ke-4 ditolak untuk mahasiswa maupun admin sampai ada yang dikembalikan/dibatalkan.
+
 ## Data seed
 
 Buku: Pengantar Ilmu Hukum, Memahami Dasar-Dasar Konseling, Algoritma dan Pemrograman,

@@ -10,6 +10,7 @@ import {
   FINE_PER_DAY,
   LOAN_DAYS,
   MIN_LIBRARY_STOCK,
+  MAX_ACTIVE_LOANS,
   addDays,
   nextPickupDeadline,
   slugify,
@@ -552,6 +553,19 @@ export function createLoan(userId: number, bookId: number): LoanResult {
       message: "Kamu masih memiliki peminjaman aktif untuk koleksi ini.",
     };
   }
+  const activeLoans = (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM loans WHERE user_id = ? AND status IN ('menunggu','dipinjam')",
+      )
+      .get(userId) as { n: number }
+  ).n;
+  if (activeLoans >= MAX_ACTIVE_LOANS) {
+    return {
+      ok: false,
+      message: `Maksimal ${MAX_ACTIVE_LOANS} buku aktif per pengguna. Kembalikan atau batalkan salah satu pinjaman dulu.`,
+    };
+  }
   if (book.available <= MIN_LIBRARY_STOCK) {
     return {
       ok: false,
@@ -1084,6 +1098,19 @@ export function adminCreateLoan(
     return {
       ok: false,
       message: "Pengguna masih punya peminjaman aktif untuk koleksi ini.",
+    };
+  }
+  const activeLoans = (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM loans WHERE user_id = ? AND status IN ('menunggu','dipinjam')",
+      )
+      .get(userId) as { n: number }
+  ).n;
+  if (activeLoans >= MAX_ACTIVE_LOANS) {
+    return {
+      ok: false,
+      message: `Maksimal ${MAX_ACTIVE_LOANS} buku aktif per pengguna. Pengguna ini sudah punya ${activeLoans} pinjaman aktif.`,
     };
   }
   if (book.available <= MIN_LIBRARY_STOCK) {
