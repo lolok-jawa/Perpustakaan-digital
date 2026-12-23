@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  --color-maroon: #9e2b25;
+  --color-maroon-dark: #82211c;
+  --color-maroon-soft: #f7dfdd;
+  --color-maroon-pill: #f3d9d6;
+  --color-cream: #faf5ec;
+  --color-beige: #f4e7d7;
+  --color-beige-dark: #ead9c3;
+  --color-ink: #1e1b19;
+  --color-muted: #76706b;
+  --color-line: #efe7da;
+  --color-green-bg: #d8efdf;
+  --color-green-fg: #1f7a4d;
+  --color-blue-bg: #e3eefb;
+  --color-blue-fg: #3d6fa8;
+  --color-amber-bg: #f8e8c6;
+  --color-amber-fg: #8a5a1a;
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #e9e2d5;
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: var(--color-maroon-soft);
+    color: var(--color-maroon-dark);
+  }
+}
+
+@utility hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@utility animate-sheet-up {
+  animation: sheet-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@utility animate-fade-in {
+  animation: fade-in 0.2s ease-out both;
+}
+
+@utility animate-pop-in {
+  animation: pop-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Hide number input spinners */
+@layer base {
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+}
